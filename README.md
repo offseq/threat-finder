@@ -30,7 +30,7 @@ Vulnerability summary (highest risk first):
 
 ```sh
 brew install offseq/tap/threat-finder   # Homebrew (macOS/Linux), prebuilt
-cargo binstall threat-finder            # prebuilt binary, no toolchain
+cargo install threat-finder            # prebuilt binary, no toolchain
 cargo install --locked threat-finder    # from source
 ```
 
