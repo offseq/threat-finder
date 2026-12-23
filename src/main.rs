@@ -339,8 +339,15 @@ fn severity_floor(s: Option<Severity>) -> u8 {
     }
 }
 
+/// Feed titles and SBOM names reach the terminal: without control characters,
+/// they cannot move the cursor or hide a finding.
+fn printable(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
 fn paint(s: &str, code: &str, color: bool) -> String {
-    if color { format!("\x1b[{code}m{s}\x1b[0m") } else { s.to_string() }
+    let s = printable(s);
+    if color { format!("\x1b[{code}m{s}\x1b[0m") } else { s }
 }
 
 fn sev_label(sev: Option<&str>, color: bool) -> String {
@@ -431,7 +438,7 @@ fn print_summary(results: &BatchResults, color: bool) {
             } else if t.suppression.is_some() {
                 kev += &format!(" {}", paint("[IGNORED]", "32", color));
             }
-            let title: String = t.title.as_deref().unwrap_or("").chars().take(72).collect();
+            let title: String = printable(t.title.as_deref().unwrap_or("")).chars().take(72).collect();
             // Concrete fix versions turn "vulnerable" into "upgrade to X".
             let fix = if t.fixed_versions.is_empty() {
                 String::new()
@@ -439,7 +446,7 @@ fn print_summary(results: &BatchResults, color: bool) {
                 format!("  {}", paint(&format!("→ fix: {}", t.fixed_versions.join(", ")), "32", color))
             };
             let band = decision_badge(t, color);
-            println!("      {band}{}  {cve}{kev}  {title}{fix}", sev_label(t.severity.as_deref(), color));
+            println!("      {band}{}  {}{kev}  {title}{fix}", sev_label(t.severity.as_deref(), color), printable(cve));
             if let Some(url) = &t.radar_url {
                 println!("            {}", paint(url, "4;34", color));
             }
@@ -471,7 +478,7 @@ fn print_summary(results: &BatchResults, color: bool) {
             let kev = if g.kev { format!(" {}", paint("[KEV]", "1;31", color)) } else { String::new() };
             println!(
                 "  {}  {}{kev}  affects {} services",
-                sev_label(g.severity.as_deref(), color), cve, g.assets.len()
+                sev_label(g.severity.as_deref(), color), printable(cve), g.assets.len()
             );
         }
     }
@@ -523,11 +530,11 @@ fn print_eol(results: &BatchResults, color: bool) {
     if let Some(e) = os {
         let on = results.assets.values().filter_map(|a| a.eol.as_ref()).filter(|a| (&a.product, &a.cycle) == (&e.product, &e.cycle)).count();
         let pkgs = if on > 0 { format!("  ({on} package(s) on it)") } else { String::new() };
-        println!("  {}  {}{pkgs}", paint("OS", code(e), color), e.describe());
+        println!("  {}  {}{pkgs}", paint("OS", code(e), color), printable(&e.describe()));
     }
     for (keys, e) in groups {
         let more = if keys.len() > 1 { format!(" and {} more", keys.len() - 1) } else { String::new() };
-        println!("  {}{more}  {}", paint(keys[0], code(e), color), e.describe());
+        println!("  {}{more}  {}", paint(keys[0], code(e), color), printable(&e.describe()));
     }
 }
 
@@ -539,13 +546,13 @@ fn print_scan(scan: &find_threats::ScanOverview, color: bool) {
         for (purl, entries) in &scan.resolved {
             for t in entries {
                 let id = t.cve_id.as_deref().or(t.id.as_deref()).unwrap_or("(no id)");
-                println!("  {} {id}  {purl}", paint("resolved", "32", color));
+                println!("  {} {}", paint("resolved", "32", color), printable(&format!("{id}  {purl}")));
             }
         }
     }
     if let Some(g) = &scan.gate {
         let (state, code) = if g.tripped { ("tripped", "1;31") } else if g.incomplete { ("incomplete", "1;33") } else { ("passed", "32") };
-        println!("Gate (failOn {}, {} findings): {} with {} counted.", g.fail_on, g.scope, paint(state, code, color), g.counted);
+        println!("Gate (failOn {}, {} findings): {} with {} counted.", printable(&g.fail_on), printable(&g.scope), paint(state, code, color), g.counted);
     }
 }
 
@@ -805,7 +812,7 @@ fn print_registration(resp: &RegisterResponse, alerts: bool, color: bool) {
             } else {
                 format!("  {}", paint(&format!("→ fix: {}", f.fixed_versions.join(", ")), "32", color))
             };
-            println!("      {} {cve}{kev}  {coord}{fix}", paint(&format!("[{}]", decision.to_uppercase()), "1;33", color));
+            println!("      {} {}{kev}  {}{fix}", paint(&format!("[{}]", decision.to_uppercase()), "1;33", color), printable(cve), printable(coord));
             if let Some(url) = &f.radar_url {
                 println!("            {}", paint(url, "4;34", color));
             }
@@ -1472,6 +1479,13 @@ mod tests {
         // verify the derive layout is valid
         use clap::CommandFactory;
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn printed_text_carries_no_control_characters() {
+        assert_eq!(printable("RCE\x1b[2K\r\x1b[1Ain nginx – \u{9b}2J"), "RCE [2K  [1Ain nginx –  2J");
+        assert_eq!(paint("a\x1b]0;x\x07b", "1", false), "a ]0;x b");
+        assert_eq!(paint("a\nb", "1", true), "\x1b[1ma b\x1b[0m");
     }
 
     #[test]
