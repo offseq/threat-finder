@@ -30,8 +30,8 @@ Vulnerability summary (highest risk first):
 
 ```sh
 brew install offseq/tap/threat-finder   # Homebrew (macOS/Linux), prebuilt
-cargo binstall threat-finder            # prebuilt binary, no toolchain
-cargo install --locked threat-finder    # from source
+cargo binstall threat-finder            # prebuilt, needs cargo-binstall
+cargo install --locked threat-finder    # from source, Rust 1.89 or newer
 ```
 
 Prebuilt archives for Linux/macOS (x86_64 + arm64) and Windows (x86_64) are on
