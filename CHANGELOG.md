@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- deb and rpm packages are sent with the source package they were built from (the
+  purl's `upstream` qualifier). Debian, Ubuntu and Rocky Linux advisories name
+  source packages, so findings on packages such as `libssl3` (built from
+  `openssl`) were missing.
+
 ### Fixed
 - Debian and Ubuntu with a merged `/usr`: a running binary that dpkg knows by its
   old path (`/lib/systemd/systemd-logind`, `/sbin/agetty`) was not matched to its

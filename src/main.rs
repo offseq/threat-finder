@@ -802,7 +802,7 @@ fn print_registration(resp: &RegisterResponse, alerts: bool, color: bool) {
         for f in resp.new_since_last.iter().take(3) {
             let cve = f.cve_id.as_deref().unwrap_or("(no id)");
             let decision = f.decision.as_deref().unwrap_or("track");
-            let coord = f.coordinate.as_deref().unwrap_or("");
+            let coord = f.coordinate.as_deref().map_or("", scan::without_upstream);
             let kev: String = [(f.kev, "[KEV]"), (f.kev_overdue, "[OVERDUE]")].iter()
                 .filter(|(on, _)| *on)
                 .map(|(_, tag)| format!(" {}", paint(tag, "1;31", color)))
@@ -1606,6 +1606,7 @@ mod tests {
                 reachability: Reachability::Public, exposed: true, restart_pending: false,
             }),
             cpe: None,
+            upstream: None,
         };
         let inv = asset_to_inventory(&running, &os).expect("buildable purl");
         assert!(inv.purl.starts_with("pkg:deb/ubuntu/nginx@1.24.0"), "{}", inv.purl);
@@ -1618,7 +1619,7 @@ mod tests {
         let installed = Asset {
             ecosystem: Ecosystem::Deb, name: "openssl".into(), pkg_name: Some("openssl".into()),
             version: "1.1.1f".into(), sources: vec![Source::PackageDb], locations: vec![],
-            runtime: None, cpe: None,
+            runtime: None, cpe: None, upstream: None,
         };
         let inv = asset_to_inventory(&installed, &os).unwrap();
         assert_eq!(inv.exposure, "none");
@@ -1628,7 +1629,7 @@ mod tests {
         let bsd = Asset {
             ecosystem: Ecosystem::FreeBsdPkg, name: "nginx".into(), pkg_name: Some("nginx".into()),
             version: "1.27.0".into(), sources: vec![Source::PackageDb], locations: vec![],
-            runtime: None, cpe: None,
+            runtime: None, cpe: None, upstream: None,
         };
         assert!(asset_to_inventory(&bsd, &OsType::FreeBsd).is_none());
 
@@ -1638,6 +1639,7 @@ mod tests {
             pkg_name: Some("Google Chrome".into()), version: "120.0".into(),
             sources: vec![Source::PackageDb], locations: vec![], runtime: None,
             cpe: Some("cpe:2.3:a:google:chrome:120.0:*:*:*:*:*:*:*".into()),
+            upstream: None,
         };
         let inv = asset_to_inventory(&win, &OsType::Windows(Default::default())).unwrap();
         assert!(inv.purl.is_empty());
