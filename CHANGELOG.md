@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0]
+
 ### Added
 - deb and rpm packages are sent with the source package they were built from (the
   purl's `upstream` qualifier). Debian, Ubuntu and Rocky Linux advisories name
@@ -18,6 +20,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   package, so its findings were missing.
 - Control characters in advisory text and SBOM names are printed as spaces in
   the scan summary.
+- A system without CA certificates (a slim container) gets a message saying what to
+  install, not a crash.
 
 ### Changed
 - `serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659).
