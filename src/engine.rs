@@ -544,12 +544,18 @@ pub fn package_of(exe: &str, os: &OsType) -> Option<(String, String)> {
 pub fn dpkg_of(path: &str) -> Option<(String, String)> {
     // dpkg-query -S <path> -> "pkg: /path" (or "pkg1, pkg2: /path"), possibly
     // preceded by "diversion by <pkg> from: /path" lines for diverted files.
-    let owner = run_cmd("dpkg-query", &["-S", path])?;
+    let owner = run_cmd("dpkg-query", &["-S", path])
+        .or_else(|| run_cmd("dpkg-query", &["-S", unmerged_path(path)?]))?;
     let pkg = dpkg_owner_name(&owner)?;
     // One line per installed arch of a multiarch package; they share a version.
     let ver = run_cmd("dpkg-query", &["-W", "-f=${Version}\\n", &pkg])?
         .lines().next().unwrap_or_default().trim().to_string();
     (!ver.is_empty()).then_some((pkg, ver))
+}
+
+/// On merged-/usr systems dpkg can own `/usr/lib/x` under its old name `/lib/x`.
+fn unmerged_path(path: &str) -> Option<&str> {
+    path.strip_prefix("/usr").filter(|p| p.starts_with('/'))
 }
 
 /// Known dpkg architecture tokens. A multiarch (`M-A: same`) package is reported
@@ -1782,6 +1788,13 @@ mod inventory_tests {
             vec![("nginx".into(), "1.26.2".into()), ("bash".into(), "5.2.15nb1".into())]);
         // name with an embedded numeric segment splits at the LAST version run
         assert_eq!(parse_pkg_info_list("gtk-3-3.24.0 toolkit\n"), vec![("gtk-3".into(), "3.24.0".into())]);
+    }
+
+    #[test]
+    fn unmerged_path_drops_only_a_leading_usr() {
+        assert_eq!(unmerged_path("/usr/lib/systemd/systemd-logind"), Some("/lib/systemd/systemd-logind"));
+        assert_eq!(unmerged_path("/usrlocal/bin/x"), None);
+        assert_eq!(unmerged_path("/opt/x"), None);
     }
 
     #[test]
