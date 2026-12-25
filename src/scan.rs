@@ -15,7 +15,7 @@ use crate::api::{
 };
 use crate::cpe::escape_cpe;
 use crate::engine::{
-    enrich_exposure, list_installed, normalize_service_name, os_release_field, scan_services,
+    enrich_exposure, list_installed, list_sources, normalize_service_name, os_release_field, scan_services,
     strip_instance, LinuxDistro, OsType, Reachability, ServiceInfo,
 };
 
@@ -90,6 +90,8 @@ pub struct Asset {
     /// the OS). Takes precedence over a purl in `to_match_query`. `None` for
     /// everything matched by coordinate or `?search=`.
     pub cpe: Option<String>,
+    /// The source package a deb or rpm was built from, as a purl's `upstream` value.
+    pub upstream: Option<String>,
 }
 
 impl Asset {
@@ -151,6 +153,7 @@ fn service_to_asset(s: ServiceInfo, eco: Ecosystem) -> Asset {
             restart_pending: s.restart_pending,
         }),
         cpe: None,
+        upstream: None,
     }
 }
 
@@ -172,6 +175,7 @@ impl Collector for OsPackageCollector {
                 locations: Vec::new(),
                 runtime: None,
                 cpe: None,
+                upstream: None,
             })
             .collect()
     }
@@ -214,7 +218,13 @@ pub fn for_scope(scope: ScanScope) -> Vec<Box<dyn Collector>> {
 }
 
 pub fn collect_assets(os: &OsType, collectors: &[Box<dyn Collector>]) -> Vec<Asset> {
-    collectors.iter().flat_map(|c| c.collect(os)).collect()
+    let mut assets: Vec<Asset> = collectors.iter().flat_map(|c| c.collect(os)).collect();
+    let mut sources = None;
+    for a in assets.iter_mut().filter(|a| matches!(a.ecosystem, Ecosystem::Deb | Ecosystem::Rpm)) {
+        let Some(name) = &a.pkg_name else { continue };
+        a.upstream = sources.get_or_insert_with(|| list_sources(os)).get(&(name.clone(), a.version.clone())).cloned();
+    }
+    assets
 }
 
 /// Merge assets sharing a `report_key`: union sources/locations and keep the
@@ -245,6 +255,7 @@ fn merge_into(dst: &mut Asset, src: Asset) {
             dst.locations.push(l);
         }
     }
+    dst.upstream = dst.upstream.take().or(src.upstream);
     match (&dst.runtime, &src.runtime) {
         (None, Some(_)) => dst.runtime = src.runtime,
         (Some(d), Some(s)) if s.reachability > d.reachability => dst.runtime = src.runtime,
@@ -291,6 +302,20 @@ fn rpm_namespace(d: &LinuxDistro) -> &'static str {
     }
 }
 
+const UPSTREAM: &str = "upstream=";
+
+/// Append the source package as the purl's last qualifier.
+fn with_upstream(purl: String, a: &Asset) -> String {
+    let Some(source) = &a.upstream else { return purl };
+    let sep = if purl.contains('?') { '&' } else { '?' };
+    format!("{purl}{sep}{UPSTREAM}{}", pct(source))
+}
+
+/// A purl as shown to the user: without the source package.
+pub fn without_upstream(purl: &str) -> &str {
+    purl.split_once(UPSTREAM).map_or(purl, |(p, _)| p.trim_end_matches(['?', '&']))
+}
+
 /// Build a Package-URL for an asset, keeping the FULL version (epoch/revision)
 /// and adding `?distro=` so Radar compares with the native package rules
 /// (a backported-and-fixed build is then correctly NOT flagged). Returns None
@@ -311,7 +336,7 @@ pub fn build_purl(a: &Asset, os: &OsType) -> Option<String> {
             if let Some(c) = codename {
                 p.push_str(&format!("?distro={}", pct(&c)));
             }
-            Some(p)
+            Some(with_upstream(p, a))
         }
         Ecosystem::Rpm => {
             // rpm names are case-sensitive — do NOT lowercase.
@@ -325,7 +350,7 @@ pub fn build_purl(a: &Asset, os: &OsType) -> Option<String> {
             if let Some(major) = os_release_field("VERSION_ID").as_deref().and_then(|v| v.split('.').next()) {
                 p.push_str(&format!("?distro={}", pct(major)));
             }
-            Some(p)
+            Some(with_upstream(p, a))
         }
         Ecosystem::Alpine => {
             let mut p = format!("pkg:apk/alpine/{}@{ver}", pct(&name.to_lowercase()));
@@ -630,7 +655,7 @@ mod tests {
 
     fn pkg_asset(name: &str, ver: &str) -> Asset {
         Asset { ecosystem: Ecosystem::Deb, name: name.into(), pkg_name: None, version: ver.into(),
-            sources: vec![Source::PackageDb], locations: vec![], runtime: None, cpe: None }
+            sources: vec![Source::PackageDb], locations: vec![], runtime: None, cpe: None, upstream: None }
     }
 
     #[test]
@@ -659,7 +684,7 @@ mod tests {
             sources: vec![Source::Probe], locations: vec!["/usr/sbin/nginx".into()],
             runtime: Some(Runtime { pid: Some(7), listeners: vec!["tcp 0.0.0.0:443".into()],
                 reachability: Reachability::Public, exposed: true, restart_pending: false }),
-            cpe: None,
+            cpe: None, upstream: None,
         };
         let installed = pkg_asset("nginx", "1.24.0");
         let merged = dedup_and_merge(vec![installed, running]);
@@ -673,7 +698,7 @@ mod tests {
     fn linux(d: LinuxDistro) -> OsType { OsType::Linux(d) }
     fn asset_eco(eco: Ecosystem, name: &str, ver: &str) -> Asset {
         Asset { ecosystem: eco, name: name.into(), pkg_name: Some(name.into()), version: ver.into(),
-            sources: vec![Source::PackageDb], locations: vec![], runtime: None, cpe: None }
+            sources: vec![Source::PackageDb], locations: vec![], runtime: None, cpe: None, upstream: None }
     }
 
     #[test]
@@ -695,6 +720,21 @@ mod tests {
         let a = asset_eco(Ecosystem::Rpm, "NetworkManager", "1:1.42.2-1.el9");
         let p = build_purl(&a, &linux(LinuxDistro::Rhel)).unwrap();
         assert!(p.starts_with("pkg:rpm/redhat/NetworkManager@1:1.42.2-1.el9"), "{p}");
+    }
+
+    #[test]
+    fn purl_names_the_source_package_last() {
+        let mut a = asset_eco(Ecosystem::Deb, "bsdutils", "1:2.38.1-5+b1");
+        let plain = build_purl(&a, &linux(LinuxDistro::Debian)).unwrap();
+        a.upstream = Some("util-linux@2.38.1-5+deb12u1".into());
+        let p = build_purl(&a, &linux(LinuxDistro::Debian)).unwrap();
+        assert!(p.ends_with("upstream=util-linux%402.38.1-5%2Bdeb12u1"), "{p}");
+        assert_eq!(without_upstream(&p), plain);
+        assert_eq!(without_upstream(&plain), plain);
+
+        let mut service = a.clone();
+        service.upstream = None;
+        assert_eq!(dedup_and_merge(vec![service, a.clone()])[0].upstream, a.upstream);
     }
 
     #[test]
@@ -779,7 +819,7 @@ mod tests {
 
     fn win_app(name: &str) -> Asset {
         Asset { ecosystem: Ecosystem::WinApp, name: name.into(), pkg_name: Some(name.into()), version: "1.0".into(),
-            sources: vec![Source::PackageDb], locations: vec![], runtime: None, cpe: None }
+            sources: vec![Source::PackageDb], locations: vec![], runtime: None, cpe: None, upstream: None }
     }
 
     #[test]

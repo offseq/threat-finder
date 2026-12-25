@@ -612,8 +612,11 @@ impl BatchResults {
             .filter_map(|f| {
                 let mut d = f.recorded_decision?;
                 d.suppressing = d.suppresses(now);
-                Some(((f.cve_id?.to_ascii_uppercase(), f.coordinate?), d))
+                let cve = f.cve_id?.to_ascii_uppercase();
+                let shared = f.coordinates.into_iter().chain(f.coordinate);
+                Some(shared.map(move |c| ((cve.clone(), c), d.clone())))
             })
+            .flatten()
             .collect();
         let mut marked = 0;
         for (key, entries) in self.services.iter_mut().chain(self.unconfirmed.iter_mut()) {
@@ -675,7 +678,11 @@ impl ThreatClient {
             .connect_timeout(Duration::from_secs(8))
             .user_agent(USER_AGENT)
             .build()
-            .expect("Failed to build HTTP client");
+            .unwrap_or_else(|e| {
+                let cause = std::error::Error::source(&e).map_or_else(|| e.to_string(), ToString::to_string);
+                eprintln!("Cannot set up HTTPS: {cause}. Install the system's CA certificates (package ca-certificates), or set SSL_CERT_FILE.");
+                std::process::exit(1)
+            });
 
         ThreatClient {
             client,
@@ -1152,6 +1159,9 @@ pub struct HostFinding {
     /// The registered purl, or `ecosystem/name` for a CPE-only asset.
     #[serde(default)]
     pub coordinate: Option<String>,
+    /// Every purl sharing the finding, when several packages come from one source.
+    #[serde(default)]
+    pub coordinates: Vec<String>,
     #[serde(rename = "recordedDecision", default)]
     pub recorded_decision: Option<RecordedDecision>,
 }
@@ -2666,6 +2676,13 @@ mod tests {
 
         let v = serde_json::to_value(&nginx[1]).unwrap();
         assert_eq!(v["recordedDecision"], json!({ "verdict": "accept", "status": "stale", "staleReasons": ["EPSS rose"], "suppressing": false }));
+
+        let shared: Vec<HostFinding> = serde_json::from_value(json!([
+            { "cveId": "CVE-2024-1", "coordinate": "pkg:deb/ubuntu/nginx@1.24.0",
+              "coordinates": ["pkg:deb/ubuntu/nginx@1.24.0", "pkg:deb/ubuntu/openssl@3.0.2"],
+              "recordedDecision": { "verdict": "accept", "status": "active", "staleReasons": [] } }
+        ])).unwrap();
+        assert_eq!(results.apply_decisions_at(&coords, shared, 0), 2, "every package of one source takes its decision");
     }
 
     #[test]

@@ -30,8 +30,8 @@ Vulnerability summary (highest risk first):
 
 ```sh
 brew install offseq/tap/threat-finder   # Homebrew (macOS/Linux), prebuilt
-cargo binstall threat-finder            # prebuilt binary, no toolchain
-cargo install --locked threat-finder    # from source
+cargo binstall threat-finder            # prebuilt, needs cargo-binstall
+cargo install --locked threat-finder    # from source, Rust 1.89 or newer
 ```
 
 Prebuilt archives for Linux/macOS (x86_64 + arm64) and Windows (x86_64) are on
@@ -121,7 +121,9 @@ per-user config dir) — handy for containers/CI that need a deterministic path.
 
 **Exact-coordinate matching.** Each asset becomes a purl carrying its _full_
 version (epoch + distro revision) and a `?distro=` qualifier, e.g.
-`pkg:deb/ubuntu/openssh-server@1:8.9p1-3ubuntu0.6?distro=jammy`. The inventory is
+`pkg:deb/ubuntu/openssh-server@1:8.9p1-3ubuntu0.6?distro=jammy`. Debian and rpm
+packages also carry the source package they were built from (`&upstream=openssh`),
+which is what most distribution advisories name. The inventory is
 matched in batched `POST /match/batch` calls (one request per tier-sized chunk)
 **server-side, with ecosystem-native version rules** (dpkg/rpm/apk/semver) — so a
 backported-and-fixed build like `1.18.0-6+deb11u3` is correctly not flagged, and

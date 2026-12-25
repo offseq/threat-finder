@@ -544,12 +544,18 @@ pub fn package_of(exe: &str, os: &OsType) -> Option<(String, String)> {
 pub fn dpkg_of(path: &str) -> Option<(String, String)> {
     // dpkg-query -S <path> -> "pkg: /path" (or "pkg1, pkg2: /path"), possibly
     // preceded by "diversion by <pkg> from: /path" lines for diverted files.
-    let owner = run_cmd("dpkg-query", &["-S", path])?;
+    let owner = run_cmd("dpkg-query", &["-S", path])
+        .or_else(|| run_cmd("dpkg-query", &["-S", unmerged_path(path)?]))?;
     let pkg = dpkg_owner_name(&owner)?;
     // One line per installed arch of a multiarch package; they share a version.
     let ver = run_cmd("dpkg-query", &["-W", "-f=${Version}\\n", &pkg])?
         .lines().next().unwrap_or_default().trim().to_string();
     (!ver.is_empty()).then_some((pkg, ver))
+}
+
+/// On merged-/usr systems dpkg can own `/usr/lib/x` under its old name `/lib/x`.
+fn unmerged_path(path: &str) -> Option<&str> {
+    path.strip_prefix("/usr").filter(|p| p.starts_with('/'))
 }
 
 /// Known dpkg architecture tokens. A multiarch (`M-A: same`) package is reported
@@ -1737,9 +1743,65 @@ pub fn list_installed(os: &OsType) -> Vec<(String, String)> {
     listed.unwrap_or_default()
 }
 
+/// The source package each installed deb or rpm was built from, as a purl's
+/// `upstream` value, by (name, version). Debian, Ubuntu and Rocky advisories name
+/// source packages. Empty on other systems.
+pub fn list_sources(os: &OsType) -> HashMap<(String, String), String> {
+    let listed = match os {
+        OsType::Linux(LinuxDistro::Debian | LinuxDistro::Ubuntu | LinuxDistro::Kali) =>
+            run_cmd("dpkg-query", &["-W", "-f=${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\n"]).map(|o| parse_dpkg_sources(&o)),
+        OsType::Linux(LinuxDistro::Fedora | LinuxDistro::Rhel | LinuxDistro::CentOs | LinuxDistro::Rocky
+            | LinuxDistro::Alma | LinuxDistro::OpenSuse) =>
+            run_cmd("rpm", &["-qa", "--qf", "%{SOURCERPM}\t%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\n"]).map(|o| parse_rpm_sources(&o)),
+        _ => None,
+    };
+    listed.unwrap_or_default()
+}
+
+fn parse_dpkg_sources(out: &str) -> HashMap<(String, String), String> {
+    out.lines().filter_map(|l| {
+        let mut c = l.split('\t');
+        let (name, version, source, source_version) = (strip_dpkg_arch(c.next()?), c.next()?, c.next()?, c.next()?);
+        if source.is_empty() {
+            return None;
+        }
+        let upstream = if source_version == version { source.to_string() } else { format!("{source}@{source_version}") };
+        Some(((name.to_string(), version.to_string()), upstream))
+    }).collect()
+}
+
+fn parse_rpm_sources(out: &str) -> HashMap<(String, String), String> {
+    out.lines().filter_map(|l| {
+        let (source, package) = l.split_once('\t')?;
+        let key = parse_rpm_list(package).pop()?;
+        source.ends_with(".src.rpm").then(|| (key, source.to_string()))
+    }).collect()
+}
+
 #[cfg(test)]
 mod inventory_tests {
     use super::*;
+
+    #[test]
+    fn dpkg_sources_parse() {
+        let out = "libssl3:amd64\t3.0.2-0ubuntu1.10\topenssl\t3.0.2-0ubuntu1.10\n\
+                   bsdutils\t1:2.38.1-5+b1\tutil-linux\t2.38.1-5\n\
+                   broken\t1.0\t\t\n";
+        let sources = parse_dpkg_sources(out);
+        assert_eq!(sources.len(), 2);
+        assert_eq!(sources[&("libssl3".into(), "3.0.2-0ubuntu1.10".into())], "openssl");
+        assert_eq!(sources[&("bsdutils".into(), "1:2.38.1-5+b1".into())], "util-linux@2.38.1-5");
+    }
+
+    #[test]
+    fn rpm_sources_parse() {
+        let out = "openssl-3.0.7-27.el9.src.rpm\topenssl-libs\t1\t3.0.7\t27.el9\n\
+                   (none)\tgpg-pubkey\t(none)\tfd431d51\t4ae0493b\n\
+                   (none)\tlocal-tool\t(none)\t1.0\t1\n";
+        let sources = parse_rpm_sources(out);
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[&("openssl-libs".into(), "1:3.0.7-27.el9".into())], "openssl-3.0.7-27.el9.src.rpm");
+    }
 
     #[test]
     fn dpkg_parse() {
@@ -1782,6 +1844,13 @@ mod inventory_tests {
             vec![("nginx".into(), "1.26.2".into()), ("bash".into(), "5.2.15nb1".into())]);
         // name with an embedded numeric segment splits at the LAST version run
         assert_eq!(parse_pkg_info_list("gtk-3-3.24.0 toolkit\n"), vec![("gtk-3".into(), "3.24.0".into())]);
+    }
+
+    #[test]
+    fn unmerged_path_drops_only_a_leading_usr() {
+        assert_eq!(unmerged_path("/usr/lib/systemd/systemd-logind"), Some("/lib/systemd/systemd-logind"));
+        assert_eq!(unmerged_path("/usrlocal/bin/x"), None);
+        assert_eq!(unmerged_path("/opt/x"), None);
     }
 
     #[test]

@@ -222,6 +222,7 @@ fn os_asset(w: &WinOs) -> Asset {
         locations: Vec::new(),
         runtime: None,
         cpe: Some(cpe_for_os(w)),
+        upstream: None,
     }
 }
 
@@ -243,6 +244,7 @@ fn app_asset(eco: Ecosystem, raw_name: &str, version: &str, source_tag: &str) ->
         locations: vec![source_tag.to_string()],
         runtime: None,
         cpe,
+        upstream: None,
     })
 }
 
@@ -551,6 +553,7 @@ fn lang_asset(eco: Ecosystem, name: &str, version: &str) -> Asset {
         locations: Vec::new(),
         runtime: None,
         cpe: None,
+        upstream: None,
     }
 }
 
@@ -752,6 +755,7 @@ fn build_service_assets(services: Vec<WinService>, listeners: Vec<WinListener>) 
             locations: if exe.is_empty() { Vec::new() } else { vec![exe] },
             runtime: Some(Runtime { pid: s.pid, listeners, reachability: reach, exposed, restart_pending: false }),
             cpe,
+            upstream: None,
         });
     }
     assets

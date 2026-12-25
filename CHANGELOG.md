@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.6.0]
+
+### Added
+- deb and rpm packages are sent with the source package they were built from (the
+  purl's `upstream` qualifier). Debian, Ubuntu and Rocky Linux advisories name
+  source packages, so findings on packages such as `libssl3` (built from
+  `openssl`) were missing.
+
+### Fixed
+- Debian and Ubuntu with a merged `/usr`: a running binary that dpkg knows by its
+  old path (`/lib/systemd/systemd-logind`, `/sbin/agetty`) was not matched to its
+  package, so its findings were missing.
+- Control characters in advisory text and SBOM names are printed as spaces in
+  the scan summary.
+- A system without CA certificates (a slim container) gets a message saying what to
+  install, not a crash.
+
+### Changed
+- `serde_json` 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659).
+
 ## [0.5.0]
 
 ### Added
