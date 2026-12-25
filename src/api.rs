@@ -678,7 +678,11 @@ impl ThreatClient {
             .connect_timeout(Duration::from_secs(8))
             .user_agent(USER_AGENT)
             .build()
-            .expect("Failed to build HTTP client");
+            .unwrap_or_else(|e| {
+                let cause = std::error::Error::source(&e).map_or_else(|| e.to_string(), ToString::to_string);
+                eprintln!("Cannot set up HTTPS: {cause}. Install the system's CA certificates (package ca-certificates), or set SSL_CERT_FILE.");
+                std::process::exit(1)
+            });
 
         ThreatClient {
             client,
